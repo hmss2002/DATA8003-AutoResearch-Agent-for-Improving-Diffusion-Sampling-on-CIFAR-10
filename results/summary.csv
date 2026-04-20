@@ -1,0 +1,3 @@
+budget,baseline_fid,best_fid,improvement
+nfe50,7.64972,7.59351,0.05621000000000009
+nfe20,13.7172,9.01919,4.69801

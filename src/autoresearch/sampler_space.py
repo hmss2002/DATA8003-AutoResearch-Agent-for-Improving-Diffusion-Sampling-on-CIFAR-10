@@ -79,13 +79,13 @@ def random_candidate(max_nfe: int) -> SamplerConfig:
     solvers = ["euler", "heun"]
     # 中文：预设可选离散化。
     # English: Define available discretization choices.
-    discretizations = ["vp", "ve", "iddpm", "edm"]
+    discretizations = ["edm", "edm", "edm", "iddpm", "vp", "ve"]
     # 中文：预设可选噪声调度。
     # English: Define available noise schedule choices.
-    schedules = ["vp", "ve", "linear"]
+    schedules = ["linear", "linear", "linear", "vp", "ve"]
     # 中文：预设可选缩放。
     # English: Define available scaling choices.
-    scalings = ["vp", "none"]
+    scalings = ["none", "none", "none", "vp"]
 
     # 中文：使用循环直到采样出合法候选。
     # English: Sample repeatedly until a valid candidate is found.
@@ -95,7 +95,11 @@ def random_candidate(max_nfe: int) -> SamplerConfig:
         solver = random.choice(solvers)
         # 中文：随机选择步数，范围可按预算调整。
         # English: Randomly choose step count, with a range suitable for budgets.
-        num_steps = random.randint(8, 50)
+        if solver == "heun":
+            max_steps = max(8, (max_nfe + 1) // 2)
+        else:
+            max_steps = max(8, max_nfe)
+        num_steps = random.randint(8, max_steps)
         # 中文：随机选择离散化策略。
         # English: Randomly choose discretization strategy.
         discretization = random.choice(discretizations)
@@ -107,10 +111,12 @@ def random_candidate(max_nfe: int) -> SamplerConfig:
         scaling = random.choice(scalings)
         # 中文：随机决定是否启用随机注入。
         # English: Randomly toggle stochastic updates.
-        stochastic = random.choice([True, False])
+        stochastic = random.choice([False, False, True])
         # 中文：随机采样噪声强度。
         # English: Randomly sample noise scale.
-        noise_scale = random.choice([0.0, 0.01, 0.02, 0.05, 0.08])
+        noise_scale = random.choice([0.0, 0.01, 0.02, 0.05])
+        if not stochastic:
+            noise_scale = 0.0
 
         # 中文：创建候选配置对象。
         # English: Build candidate configuration object.

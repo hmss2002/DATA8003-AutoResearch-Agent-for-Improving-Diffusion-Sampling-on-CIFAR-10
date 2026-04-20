@@ -80,22 +80,22 @@ class SimpleAutoResearchAgent:
 
         # 中文：随机决定扰动维度之一。
         # English: Randomly choose one dimension to mutate.
-        which = random.choice(["steps", "disc", "schedule", "scaling", "stochastic", "noise", "solver"])
+        which = random.choice(["steps", "steps", "steps", "disc", "schedule", "scaling", "stochastic", "noise", "solver"])
 
         # 中文：扰动步数并限制最小值。
         # English: Mutate step count while keeping a safe minimum.
         if which == "steps":
-            new_num_steps = max(6, config.num_steps + random.choice([-4, -2, 2, 4]))
+            new_num_steps = max(6, config.num_steps + random.choice([-2, -1, 1, 2, 4]))
         elif which == "disc":
-            new_discretization = random.choice(["vp", "ve", "iddpm", "edm"])
+            new_discretization = random.choice(["edm", "edm", "iddpm", "vp", "ve"])
         # 中文：扰动调度类型。
         # English: Mutate schedule type.
         elif which == "schedule":
-            new_schedule = random.choice(["vp", "ve", "linear"])
+            new_schedule = random.choice(["linear", "linear", "vp", "ve"])
         # 中文：扰动缩放类型。
         # English: Mutate scaling type.
         elif which == "scaling":
-            new_scaling = random.choice(["vp", "none"])
+            new_scaling = random.choice(["none", "none", "vp"])
         # 中文：切换随机注入开关。
         # English: Toggle stochastic flag.
         elif which == "stochastic":
@@ -103,11 +103,14 @@ class SimpleAutoResearchAgent:
         # 中文：扰动噪声强度。
         # English: Mutate noise scale.
         elif which == "noise":
-            new_noise_scale = random.choice([0.0, 0.01, 0.02, 0.05, 0.08])
+            new_noise_scale = random.choice([0.0, 0.01, 0.02, 0.05])
         # 中文：扰动求解器类型。
         # English: Mutate solver type.
         elif which == "solver":
             new_solver = random.choice(["euler", "heun"])
+
+        if not new_stochastic:
+            new_noise_scale = 0.0
 
         # 中文：组装新配置对象。
         # English: Build the mutated configuration object.
@@ -146,6 +149,11 @@ class SimpleAutoResearchAgent:
         # 中文：如果还没有有效最优，继续随机探索。
         # English: Continue random exploration when no valid best exists yet.
         if best is None:
+            return random_candidate(self.max_nfe)
+
+        # 中文：保留少量随机探索，避免陷入局部最优。
+        # English: Keep small random exploration to avoid local optimum traps.
+        if random.random() < 0.2:
             return random_candidate(self.max_nfe)
 
         # 中文：围绕当前最优做局部扰动。

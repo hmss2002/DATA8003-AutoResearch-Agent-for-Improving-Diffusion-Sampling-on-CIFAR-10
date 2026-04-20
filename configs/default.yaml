@@ -40,5 +40,7 @@ search:
   max_trials: 20
   # Number of top trials to keep as elite / 每轮保留的优秀候选数
   keep_top_k: 5
+  # Number of images for quick low-fidelity search / 低保真快速搜索使用的图像数量
+  quick_num_images: 1200
   # Initial strategy before feedback / 有反馈前的初始搜索策略
   warmup_strategy: random

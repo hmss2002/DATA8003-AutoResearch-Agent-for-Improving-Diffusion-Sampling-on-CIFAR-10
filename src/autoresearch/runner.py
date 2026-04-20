@@ -5,6 +5,8 @@ English: This module is the CLI entrypoint for baseline, search, and summarize w
 
 from __future__ import annotations
 
+import random
+
 # 中文：导入参数解析模块处理命令行输入。
 # English: Import argparse to parse command-line arguments.
 import argparse
@@ -35,7 +37,7 @@ from .agent import SimpleAutoResearchAgent
 
 # 中文：导入采样配置类和预算估算函数。
 # English: Import sampler configuration class and budget estimator.
-from .sampler_space import SamplerConfig, estimate_nfe
+from .sampler_space import SamplerConfig, estimate_nfe, random_candidate
 
 # 中文：导入 EDM 试验执行函数。
 # English: Import EDM trial execution function.
@@ -182,7 +184,6 @@ def run_baseline(
         cfg["sampling"]["batch_size"] = int(batch_size_override)
     if eval_device_override is not None:
         cfg["evaluation"]["eval_device"] = eval_device_override
-
     # 中文：准备统一日志文件路径。
     # English: Prepare unified CSV log path.
     csv_path = _trials_csv_path(root)
@@ -265,6 +266,14 @@ def run_search(
     if eval_device_override is not None:
         cfg["evaluation"]["eval_device"] = eval_device_override
 
+    full_num_images = int(cfg["sampling"]["num_images"])
+    if num_images_override is None:
+        quick_default = min(1200, full_num_images)
+        search_num_images = min(full_num_images, int(cfg["search"].get("quick_num_images", quick_default)))
+    else:
+        search_num_images = full_num_images
+    fixed_seed = int(cfg["runtime"]["base_seed"])
+
     # 中文：准备日志路径。
     # English: Prepare log paths.
     csv_path = _trials_csv_path(root)
@@ -273,15 +282,91 @@ def run_search(
     # 中文：读取预算上限并初始化代理。
     # English: Read budget limit and initialize agent.
     max_nfe = int(cfg["budget"]["max_nfe"])
-    agent = SimpleAutoResearchAgent(max_nfe=max_nfe, warmup_trials=5)
+    if max_nfe >= 50:
+        min_nfe = 32
+    elif max_nfe >= 20:
+        min_nfe = 16
+    else:
+        min_nfe = 1
+
+    agent = SimpleAutoResearchAgent(max_nfe=max_nfe, warmup_trials=6)
+    seen_signatures: set[str] = set()
+    keep_top_k = max(0, int(cfg["search"].get("keep_top_k", 3)))
+    quick_success_rows: list[dict] = []
+
+    # 中文：以 baseline 配置作为 warmup 的出发点，减少前期纯随机抖动。
+    # English: Use baseline config as warmup anchor to reduce early pure-random volatility.
+    baseline_anchor = _baseline_sampler(cfg)
+
+
+    def _normalize_sampler(candidate: SamplerConfig) -> SamplerConfig:
+        normalized = SamplerConfig(**candidate.to_dict())
+        if not normalized.stochastic:
+            normalized.noise_scale = 0.0
+        return normalized
+
+    def _sampler_signature(candidate: SamplerConfig) -> str:
+        normalized = _normalize_sampler(candidate)
+        return json.dumps(normalized.to_dict(), sort_keys=True, ensure_ascii=False)
+
+    def _baseline_warmup_candidate() -> SamplerConfig:
+        # 中文：从 baseline 复制一份，然后做小幅局部扰动。
+        # English: Copy baseline and apply small local perturbations.
+        candidate = SamplerConfig(**baseline_anchor.to_dict())
+
+        # 中文：第 1 次 warmup 直接评估 baseline 本身，后续再做轻微变异。
+        # English: Evaluate exact baseline on first warmup call; mutate lightly afterwards.
+        if len(agent.history) == 0:
+            return _normalize_sampler(candidate)
+
+        dim = random.choice(["steps", "solver", "disc", "schedule", "scaling", "stochastic", "noise"])
+        if dim == "steps":
+            candidate.num_steps = max(1, baseline_anchor.num_steps + random.choice([-4, -2, 2, 4]))
+        elif dim == "solver":
+            candidate.solver = random.choice(["euler", "heun"])
+        elif dim == "disc":
+            candidate.discretization = random.choice(["vp", "ve", "iddpm", "edm"])
+        elif dim == "schedule":
+            candidate.schedule = random.choice(["vp", "ve", "linear"])
+        elif dim == "scaling":
+            candidate.scaling = random.choice(["vp", "none"])
+        elif dim == "stochastic":
+            candidate.stochastic = not baseline_anchor.stochastic
+        elif dim == "noise":
+            candidate.noise_scale = random.choice([0.0, 0.01, 0.02, 0.05])
+            if candidate.noise_scale > 0.0:
+                candidate.stochastic = True
+
+        candidate = _normalize_sampler(candidate)
+        nfe = estimate_nfe(candidate)
+        if nfe > max_nfe or nfe < min_nfe:
+            return _normalize_sampler(baseline_anchor)
+        return candidate
 
     # 中文：循环执行多轮试验。
     # English: Iterate through multiple trial rounds.
     for trial_id in range(1, trials + 1):
-        # 中文：由代理提出下一组采样参数。
-        # English: Ask agent to propose next sampler config.
-        sampler = agent.propose()
+        # 中文：warmup 阶段改为 baseline 起步；之后再交给 agent 常规提案。
+        # English: During warmup, start from baseline; then use normal agent proposals.
+        if trial_id <= agent.warmup_trials:
+            sampler = _baseline_warmup_candidate()
+        else:
+            sampler = _normalize_sampler(agent.propose())
 
+        for _ in range(80):
+            sampler = _normalize_sampler(sampler)
+            sampler_signature = _sampler_signature(sampler)
+            sampler_nfe = estimate_nfe(sampler)
+            if sampler_signature not in seen_signatures and sampler_nfe >= min_nfe:
+                break
+            if trial_id <= agent.warmup_trials:
+                sampler = _baseline_warmup_candidate()
+            elif random.random() < 0.5:
+                sampler = _normalize_sampler(random_candidate(max_nfe))
+            else:
+                sampler = _normalize_sampler(agent.propose())
+        sampler = _normalize_sampler(sampler)
+        seen_signatures.add(_sampler_signature(sampler))
         # 中文：创建每轮独立输出目录。
         # English: Create isolated output directory for each trial.
         output_dir = ensure_dir(root / cfg["paths"]["output_root"] / budget / "search" / f"trial_{trial_id:03d}")
@@ -294,9 +379,9 @@ def run_search(
             checkpoint=root / cfg["paths"]["checkpoint"],
             output_dir=output_dir,
             sampler=sampler,
-            num_images=int(cfg["sampling"]["num_images"]),
+            num_images=search_num_images,
             batch_size=int(cfg["sampling"]["batch_size"]),
-            seed=int(cfg["runtime"]["base_seed"]) + trial_id,
+            seed=fixed_seed,
             device=cfg["runtime"]["device"],
             fid_ref_stats=(root / cfg["evaluation"]["fid_ref_stats"]),
             eval_device=cfg["evaluation"].get("eval_device", "auto"),
@@ -311,10 +396,19 @@ def run_search(
             "trial_id": trial_id,
             "status": status,
             "fid": fid,
-            "note": note,
+            "note": f"{note};images={search_num_images}",
             "nfe_estimate": estimate_nfe(sampler),
             "sampler": json.dumps(sampler.to_dict(), ensure_ascii=False),
         }
+
+        if status == "ok" and fid is not None:
+            quick_success_rows.append(
+                {
+                    "trial_id": trial_id,
+                    "fid": float(fid),
+                    "sampler": _normalize_sampler(sampler).to_dict(),
+                }
+            )
 
         # 中文：写入日志。
         # English: Persist logs.
@@ -327,15 +421,66 @@ def run_search(
             {
                 "status": status,
                 "fid": fid,
-                "sampler": sampler.to_dict(),
+                "sampler": _normalize_sampler(sampler).to_dict(),
                 "trial_id": trial_id,
             }
         )
 
         # 中文：打印每轮结果进度。
         # English: Print per-trial progress.
-        print(f"[search] budget={budget}, trial={trial_id}, status={status}, fid={fid}, nfe={estimate_nfe(sampler)}")
+        print(f"[search] budget={budget}, trial={trial_id}, status={status}, fid={fid}, nfe={estimate_nfe(sampler)}, images={search_num_images}")
 
+
+    if search_num_images < full_num_images and keep_top_k > 0 and quick_success_rows:
+        ranked_quick_rows = sorted(quick_success_rows, key=lambda item: item["fid"])[:keep_top_k]
+        print(
+            f"[search-refine] budget={budget}, top_k={len(ranked_quick_rows)}, "
+            f"quick_images={search_num_images}, full_images={full_num_images}"
+        )
+
+        for rank_id, quick_row in enumerate(ranked_quick_rows, start=1):
+            refine_sampler = _normalize_sampler(SamplerConfig(**quick_row["sampler"]))
+            source_trial_id = int(quick_row["trial_id"])
+            source_quick_fid = float(quick_row["fid"])
+            refine_output_dir = ensure_dir(
+                root / cfg["paths"]["output_root"] / budget / "search_refine" / f"trial_{source_trial_id:03d}_rank_{rank_id:02d}"
+            )
+
+            refine_status, refine_fid, refine_note = run_trial(
+                project_root=root,
+                edm_repo=root / cfg["paths"]["edm_repo"],
+                checkpoint=root / cfg["paths"]["checkpoint"],
+                output_dir=refine_output_dir,
+                sampler=refine_sampler,
+                num_images=full_num_images,
+                batch_size=int(cfg["sampling"]["batch_size"]),
+                seed=fixed_seed,
+                device=cfg["runtime"]["device"],
+                fid_ref_stats=(root / cfg["evaluation"]["fid_ref_stats"]),
+                eval_device=cfg["evaluation"].get("eval_device", "auto"),
+            )
+
+            refine_row = {
+                "timestamp": now_tag(),
+                "mode": "search_refine",
+                "budget": budget,
+                "trial_id": source_trial_id,
+                "status": refine_status,
+                "fid": refine_fid,
+                "note": (
+                    f"{refine_note};from_trial={source_trial_id};"
+                    f"quick_fid={source_quick_fid};images={full_num_images}"
+                ),
+                "nfe_estimate": estimate_nfe(refine_sampler),
+                "sampler": json.dumps(refine_sampler.to_dict(), ensure_ascii=False),
+            }
+
+            _append_trial_csv(csv_path, refine_row)
+            append_jsonl(root / "logs" / "trials.jsonl", refine_row)
+            print(
+                f"[search-refine] budget={budget}, source_trial={source_trial_id}, "
+                f"rank={rank_id}, status={refine_status}, fid={refine_fid}, images={full_num_images}"
+            )
 
 def summarize() -> None:
     """
