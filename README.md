@@ -94,6 +94,9 @@ Linux + CUDA 12.8 示例：
 ./scripts/fetch_assets.ps1
 ```
 
+The fetch script also applies a bundled EDM compatibility patch automatically.
+该脚本还会自动应用项目内置的 EDM 兼容补丁。
+
 ### Step C: Run baseline / 运行基线
 
 ```powershell
@@ -173,6 +176,10 @@ mkdir -p external artifacts/checkpoints artifacts/stats
 git clone https://github.com/NVlabs/edm.git external/edm
 wget -O artifacts/checkpoints/baseline-cifar10-32x32-uncond-vp.pkl https://nvlabs-fi-cdn.nvidia.com/edm/pretrained/baseline/baseline-cifar10-32x32-uncond-vp.pkl
 wget -O artifacts/stats/cifar10_ref_stats.npz https://nvlabs-fi-cdn.nvidia.com/edm/fid-refs/cifar10-32x32.npz
+
+# Apply compatibility patch
+# 应用兼容补丁
+python scripts/patch_edm.py --edm-path external/edm
 ```
 
 ### 7.4 Run baseline/search / 运行基线与搜索

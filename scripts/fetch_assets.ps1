@@ -27,6 +27,15 @@ if (-not (Test-Path "external\edm")) {
     Write-Host "[Skip] external/edm already exists."
 }
 
+# 中文：应用项目内置的 EDM 兼容补丁（GPU评估失败时回退CPU等）。
+# English: Apply bundled EDM compatibility patch (e.g., GPU metric fallback to CPU).
+$patchScript = "scripts\patch_edm.py"
+if (Test-Path $patchScript) {
+    python $patchScript --edm-path external\edm
+} else {
+    Write-Host "[Warn] Patch script not found: $patchScript"
+}
+
 # 中文：下载预训练权重到统一路径。
 # English: Download pretrained checkpoint to a fixed local path.
 $ckptPath = "artifacts\checkpoints\baseline-cifar10-32x32-uncond-vp.pkl"
