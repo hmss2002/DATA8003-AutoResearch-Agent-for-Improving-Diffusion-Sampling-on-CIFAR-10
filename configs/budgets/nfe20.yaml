@@ -1,0 +1,21 @@
+# =====================================================
+# Budget config for NFE <= 20 / NFE <= 20 预算配置
+# =====================================================
+
+budget:
+  # Budget tag for output naming / 输出命名用的预算标签
+  name: nfe20
+  # Maximum function evaluations / 最大函数评估次数
+  max_nfe: 20
+
+baseline:
+  # Baseline solver type / 基线求解器类型
+  solver: euler
+  # Baseline discretization / 基线离散化方式
+  discretization: edm
+  # Whether to inject additional stochastic noise / 是否注入额外随机噪声
+  stochastic: false
+  # Baseline noise schedule / 基线噪声调度
+  schedule: linear
+  # Baseline scaling mode / 基线缩放方式
+  scaling: none

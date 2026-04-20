@@ -1,0 +1,38 @@
+# ==============================
+# Python cache files / Python 缓存文件
+# ==============================
+__pycache__/
+*.py[cod]
+*$py.class
+
+# ==============================
+# Virtual environments / 虚拟环境目录
+# ==============================
+.venv/
+venv/
+env/
+
+# ==============================
+# Build and packaging / 构建与打包产物
+# ==============================
+build/
+dist/
+*.egg-info/
+
+# ==============================
+# Logs and experiment artifacts / 日志与实验产物
+# ==============================
+logs/
+results/
+outputs/
+
+# ==============================
+# Downloaded checkpoints and external repos / 下载的权重与外部仓库
+# ==============================
+artifacts/
+external/
+
+# ==============================
+# Editor settings / 编辑器配置
+# ==============================
+.vscode/
