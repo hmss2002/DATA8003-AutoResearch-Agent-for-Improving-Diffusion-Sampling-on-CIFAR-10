@@ -1,0 +1,38 @@
+{
+  "saved_at": "2026-04-27T13:52:07",
+  "source": "global_best_after_tight_nfe50_search",
+  "budget": "nfe50",
+  "trial_id": 14,
+  "fid": 7.42649,
+  "nfe_estimate": 47,
+  "sampler": {
+    "solver": "heun",
+    "num_steps": 24,
+    "discretization": "edm",
+    "schedule": "linear",
+    "scaling": "none",
+    "stochastic": true,
+    "noise_scale": 0.1
+  },
+  "latest20_summary": {
+    "n": 20,
+    "best": 7.42649,
+    "median": 7.48521,
+    "mean": 7.5349875,
+    "worst": 7.77975
+  },
+  "latest20_best": {
+    "trial_id": 14,
+    "fid": 7.42649,
+    "nfe_estimate": 47,
+    "sampler": {
+      "solver": "heun",
+      "num_steps": 24,
+      "discretization": "edm",
+      "schedule": "linear",
+      "scaling": "none",
+      "stochastic": true,
+      "noise_scale": 0.1
+    }
+  }
+}

@@ -1,65 +1,59 @@
-"""
-中文：这个模块提供 FID 结果聚合与改进量计算。
-English: This module provides FID aggregation and improvement calculation helpers.
-"""
+"""FID log loading and report summary helpers."""
 
 from __future__ import annotations
 
-# 中文：导入 pandas 用于表格分析。
-# English: Import pandas for tabular analysis.
 import pandas as pd
 
+SEARCH_MODES = {"search", "search_refine"}
 
 def load_trials(csv_path: str) -> pd.DataFrame:
-    """
-    中文：读取试验 CSV 日志为 DataFrame。
-    English: Load trial CSV log into a DataFrame.
-    """
-    # 中文：读取 CSV 文件。
-    # English: Read CSV file.
+    """Load successful FID trial rows from CSV."""
     frame = pd.read_csv(csv_path)
-    # 中文：只保留成功且 FID 有效的记录。
-    # English: Keep only successful records with valid FID.
-    frame = frame[(frame["status"] == "ok") & (frame["fid"].notna())]
-    # 中文：返回过滤后的数据。
-    # English: Return filtered table.
-    return frame
+    return frame[(frame["status"] == "ok") & (frame["fid"].notna())]
 
+def _best_row(frame: pd.DataFrame, budget_name: str, modes: set[str]):
+    valid = frame[
+        (frame["budget"] == budget_name)
+        & (frame["status"] == "ok")
+        & (frame["fid"].notna())
+        & (frame["mode"].isin(modes))
+    ].copy()
+    if valid.empty:
+        return None
+    valid["fid"] = valid["fid"].astype(float)
+    return valid.loc[valid["fid"].idxmin()]
+
+def _as_float(row, column: str):
+    if row is None or pd.isna(row.get(column)):
+        return None
+    return float(row[column])
+
+def _as_int(row, column: str):
+    if row is None or pd.isna(row.get(column)):
+        return None
+    return int(row[column])
+
+def _as_text(row, column: str):
+    if row is None or pd.isna(row.get(column)):
+        return None
+    return str(row[column])
 
 def summarize_budget(frame: pd.DataFrame, budget_name: str) -> dict:
-    """
-    中文：汇总某预算下 baseline 与 best-search 的结果。
-    English: Summarize baseline and best-search metrics for one budget.
-    """
-    # 中文：筛选目标预算的数据。
-    # English: Filter rows for target budget.
-    sub = frame[frame["budget"] == budget_name]
-    # 中文：提取 baseline 记录。
-    # English: Extract baseline rows.
-    baseline = sub[sub["mode"] == "baseline"]
-    # 中文：提取 search 记录。
-    # English: Extract search rows.
-    search = sub[sub["mode"] == "search"]
+    """Summarize baseline and best search result for one budget."""
+    baseline = _best_row(frame, budget_name, {"baseline"})
+    best = _best_row(frame, budget_name, SEARCH_MODES)
 
-    # 中文：取 baseline 的最小 FID（通常只有一条）。
-    # English: Get minimum baseline FID (usually one row).
-    baseline_fid = baseline["fid"].min() if not baseline.empty else None
-    # 中文：取 search 的最小 FID。
-    # English: Get minimum search FID.
-    best_fid = search["fid"].min() if not search.empty else None
+    baseline_fid = _as_float(baseline, "fid")
+    best_fid = _as_float(best, "fid")
+    improvement = baseline_fid - best_fid if baseline_fid is not None and best_fid is not None else None
 
-    # 中文：若两者都存在则计算改进量，否则置空。
-    # English: Compute improvement only when both values exist.
-    if baseline_fid is not None and best_fid is not None:
-        improvement = baseline_fid - best_fid
-    else:
-        improvement = None
-
-    # 中文：返回结构化汇总。
-    # English: Return structured summary dictionary.
     return {
         "budget": budget_name,
         "baseline_fid": baseline_fid,
         "best_fid": best_fid,
         "improvement": improvement,
+        "baseline_nfe": _as_int(baseline, "nfe_estimate"),
+        "best_nfe": _as_int(best, "nfe_estimate"),
+        "baseline_sampler": _as_text(baseline, "sampler"),
+        "best_sampler": _as_text(best, "sampler"),
     }

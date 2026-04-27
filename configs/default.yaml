@@ -1,46 +1,29 @@
-# =====================================================
-# Global experiment configuration / 全局实验配置
-# =====================================================
+# Global experiment configuration
 
 project:
-  # Project name for logs and reports / 日志与报告中使用的项目名
   name: data8003_autoresearch_sampling
 
 paths:
-  # External EDM repository path / 外部 EDM 仓库路径
   edm_repo: external/edm
-  # Downloaded checkpoint path / 下载的权重路径
   checkpoint: artifacts/checkpoints/baseline-cifar10-32x32-uncond-vp.pkl
-  # Output root directory / 输出根目录
   output_root: outputs
 
 runtime:
-  # Device selection: cuda or cpu / 设备选择：cuda 或 cpu
   device: cuda
-  # Base random seed / 基础随机种子
   base_seed: 20260420
-  # Number of random seeds for fixed protocol / 固定协议下的种子个数
   num_seeds: 10
 
 sampling:
-  # Total number of generated images / 生成图像总数
   num_images: 5000
-  # Batch size for generation / 生成时批大小
   batch_size: 100
 
 evaluation:
-  # FID reference stats path / FID 参考统计量路径
   fid_ref_stats: artifacts/stats/cifar10_ref_stats.npz
-  # Metric device mode: auto tries GPU first and falls back to CPU on failure.
-  # 评估设备模式：auto 先尝试 GPU，失败后自动回退 CPU。
+  # auto tries GPU first and falls back to CPU if metric evaluation fails.
   eval_device: auto
 
 search:
-  # Maximum number of automatic trials / 自动搜索的最大轮次
   max_trials: 20
-  # Number of top trials to keep as elite / 每轮保留的优秀候选数
   keep_top_k: 5
-  # Number of images for quick low-fidelity search / 低保真快速搜索使用的图像数量
   quick_num_images: 1200
-  # Initial strategy before feedback / 有反馈前的初始搜索策略
   warmup_strategy: random

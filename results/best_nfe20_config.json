@@ -1,0 +1,24 @@
+{
+  "saved_at": "2026-04-27T13:55:02",
+  "source": "logs/trials.csv search rows",
+  "budget": "nfe20",
+  "trial_id": 18,
+  "fid": 9.01919,
+  "nfe_estimate": 19,
+  "sampler": {
+    "solver": "heun",
+    "num_steps": 10,
+    "discretization": "edm",
+    "schedule": "linear",
+    "scaling": "none",
+    "stochastic": false,
+    "noise_scale": 0.0
+  },
+  "search_summary": {
+    "n": 21,
+    "best": 9.01919,
+    "median": 15.3184,
+    "mean": 94.78972904761905,
+    "worst": 439.15
+  }
+}

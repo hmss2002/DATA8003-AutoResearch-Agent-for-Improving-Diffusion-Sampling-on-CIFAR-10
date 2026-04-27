@@ -1,72 +1,40 @@
-"""
-中文：这个模块负责调用外部 EDM 代码完成采样与评估。
-English: This module calls external EDM code to run sampling and evaluation.
-"""
+"""This module calls external EDM code to run sampling and evaluation."""
 
 from __future__ import annotations
 
-# 中文：导入正则模块用于从输出中提取 FID。
-# English: Import regex module to extract FID values from command output.
 import importlib
 import pickle
 import re
 import sys
 import os
 import socket
+import shutil
 
-# 中文：导入子进程模块执行外部命令。
-# English: Import subprocess to run external commands.
 import subprocess
 
-# 中文：导入路径模块处理文件路径。
-# English: Import pathlib for path handling.
 from pathlib import Path
 
-# 中文：导入类型提示。
-# English: Import type hints.
 from typing import Any, Dict, Tuple, Optional
 
-# 中文：导入采样配置和 NFE 估计函数。
-# English: Import sampler config and NFE estimation.
 from .sampler_space import SamplerConfig, estimate_nfe
 
-# 中文：导入目录创建工具。
-# English: Import directory helper.
 from .utils import ensure_dir
 
 _GEN_MODULE_CACHE: Dict[str, Any] = {}
 _NET_CACHE: Dict[tuple[str, str], Any] = {}
 
-
 def _pick_free_port() -> int:
-    """
-    中文：向系统申请一个空闲端口，避免分布式初始化端口冲突。
-    English: Request a free local port from OS to avoid distributed init conflicts.
-    """
-    # 中文：创建临时 TCP socket 让系统分配可用端口。
-    # English: Create a temporary TCP socket and let OS assign an available port.
+    """Request a free local port from OS to avoid distributed init conflicts."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
-        # 中文：读取系统分配的端口号。
-        # English: Read allocated port number from socket info.
         return int(sock.getsockname()[1])
 
-
 def _run_command(command: list[str], cwd: Path, env: Optional[dict] = None) -> tuple[int, str, str]:
-    """
-    中文：在指定目录执行命令并返回退出码、标准输出、标准错误。
-    English: Execute a command in a specific working directory and return code/stdout/stderr.
-    """
-    # 中文：启动子进程并捕获文本输出。
-    # English: Run subprocess and capture text outputs.
-    # 中文：在继承当前环境的基础上叠加传入环境变量。
-    # English: Merge provided env vars on top of the current process environment.
+    """Execute a command in a specific working directory and return code/stdout/stderr."""
     merged_env = os.environ.copy()
     if env is not None:
         merged_env.update(env)
 
-    # 中文：强制设置为单进程分布式环境，避免继承到外部 launcher 的变量。
-    # English: Force single-process distributed env to avoid inherited launcher variables.
     merged_env["MASTER_ADDR"] = "127.0.0.1"
     merged_env["MASTER_PORT"] = str(_pick_free_port())
     merged_env["RANK"] = "0"
@@ -74,47 +42,29 @@ def _run_command(command: list[str], cwd: Path, env: Optional[dict] = None) -> t
     merged_env["WORLD_SIZE"] = "1"
 
     result = subprocess.run(command, cwd=str(cwd), capture_output=True, text=True, env=merged_env)
-    # 中文：返回标准化结果。
-    # English: Return normalized process result tuple.
     return result.returncode, result.stdout, result.stderr
 
-
 def _extract_fid(text: str) -> Optional[float]:
-    """
-    中文：从命令输出文本中提取 FID 数值。
-    English: Extract FID value from command output text.
-    """
-    # 中文：匹配常见的 FID 打印格式。
-    # English: Match common FID output formats.
+    """Extract FID value from command output text."""
     patterns = [
         r"fid[^0-9]*([0-9]+\.[0-9]+)",
         r"FID[^0-9]*([0-9]+\.[0-9]+)",
     ]
-    # 中文：依次尝试每个正则表达式。
-    # English: Try each regex pattern one by one.
     for pattern in patterns:
         match = re.search(pattern, text)
         if match:
-            # 中文：命中后返回浮点数。
-            # English: Convert matched string to float and return.
             return float(match.group(1))
 
-    # 中文：EDM fid.py 常直接打印纯数字，这里回退为提取最后一个浮点数。
-    # English: EDM fid.py often prints a plain numeric line; fallback to the last float in text.
     numeric_matches = re.findall(r"[-+]?\d*\.\d+|\d+", text)
     if numeric_matches:
         return float(numeric_matches[-1])
-    # 中文：未找到则返回空。
-    # English: Return None when no FID is found.
     return None
-
 
 def _resolve_torch_device(device: str):
     torch = importlib.import_module("torch")
     if "cuda" in (device or "").lower() and torch.cuda.is_available():
         return torch.device("cuda")
     return torch.device("cpu")
-
 
 def _get_edm_generate_module(edm_repo: Path):
     key = str(edm_repo.resolve())
@@ -125,7 +75,6 @@ def _get_edm_generate_module(edm_repo: Path):
     module = importlib.import_module("generate")
     _GEN_MODULE_CACHE[key] = module
     return module
-
 
 def _get_cached_network(edm_repo: Path, checkpoint: Path, device_obj):
     key = (str(checkpoint.resolve()), str(device_obj))
@@ -139,7 +88,6 @@ def _get_cached_network(edm_repo: Path, checkpoint: Path, device_obj):
         net = pickle.load(handle)["ema"].to(device_obj)
     _NET_CACHE[key] = net
     return net
-
 
 def _generate_images_inprocess(
     edm_repo: Path,
@@ -160,8 +108,8 @@ def _generate_images_inprocess(
     net = _get_cached_network(edm_repo, checkpoint, torch_device)
     net.eval()
     if torch_device.type == "cuda":
-        torch.backends.cudnn.benchmark = True
-
+        torch.backends.cudnn.benchmark = False
+        torch.backends.cudnn.deterministic = True
 
     ensure_dir(output_dir)
     all_seeds = list(range(int(seed), int(seed) + int(num_images)))
@@ -194,6 +142,8 @@ def _generate_images_inprocess(
 
         with torch.inference_mode():
             images = module.ablation_sampler(net, latents, class_labels, randn_like=rnd.randn_like, **sampler_kwargs)
+        if not torch.isfinite(images).all():
+            raise RuntimeError("Non-finite values detected in generated images")
         images_np = (
             (images * 127.5 + 128)
             .clip(0, 255)
@@ -210,7 +160,6 @@ def _generate_images_inprocess(
             else:
                 pil_image.fromarray(np.asarray(image_np), "RGB").save(str(image_path))
 
-
 def run_trial(
     project_root: Path,
     edm_repo: Path,
@@ -224,29 +173,19 @@ def run_trial(
     fid_ref_stats: Optional[Path] = None,
     eval_device: str = "auto",
 ) -> Tuple[str, Optional[float], str]:
-    """
-    中文：执行一次采样+评估试验，返回状态、FID 和备注信息。
-    English: Run one sampling+evaluation trial and return status, FID, and notes.
-    """
-    # 中文：如果 EDM 仓库不存在，直接返回失败状态并提示先下载。
-    # English: Fail early when EDM repo is missing and remind to download assets.
+    """Run one sampling+evaluation trial and return status, FID, and notes."""
     if not edm_repo.exists():
         return "failed", None, "EDM repo not found. Run scripts/fetch_assets.ps1 first."
 
-    # 中文：如果权重不存在，直接返回失败状态并提示先下载。
-    # English: Fail early when checkpoint is missing and remind to fetch checkpoint.
     if not checkpoint.exists():
         return "failed", None, "Checkpoint not found. Run scripts/fetch_assets.ps1 first."
 
-    # 中文：创建该轮输出目录。
-    # English: Create output directory for this trial.
+    if output_dir.exists():
+        shutil.rmtree(output_dir)
     ensure_dir(output_dir)
 
-    # 中文：估计 NFE 仅用于日志说明，不直接控制 EDM 内部实现。
-    # English: Estimate NFE for logging; actual EDM behavior is controlled by command args.
     nfe_estimate = estimate_nfe(sampler)
 
-    # 中文：构建 EDM 采样命令，参数使用通用形式并保留可读性。
     try:
         _generate_images_inprocess(
             edm_repo=edm_repo,
@@ -284,17 +223,16 @@ def run_trial(
             )
             return "failed", None, message
 
-    # 中文：构建评估命令，优先读取刚生成的样本目录。
-    # English: Build evaluation command against newly generated samples.
-    # 中文：如果没有传入本地参考统计路径，则使用官方 CIFAR-10 参考统计 URL。
-    # English: Use official CIFAR-10 reference stats URL when no local reference path is provided.
+    generated_count = len(list(output_dir.glob("*.png")))
+    if generated_count < int(num_images):
+        message = f"Sampling failed. nfe_estimate={nfe_estimate}. generated={generated_count}, expected={num_images}"
+        return "failed", None, message
+
     if fid_ref_stats is None:
         ref_value = "https://nvlabs-fi-cdn.nvidia.com/edm/fid-refs/cifar10-32x32.npz"
     else:
         ref_value = str(fid_ref_stats)
 
-    # 中文：EDM 官方 FID 命令为 fid.py calc。
-    # English: Official EDM FID command is fid.py calc.
     metrics_command = [
         sys.executable,
         "fid.py",
@@ -302,27 +240,18 @@ def run_trial(
         f"--images={str(output_dir)}",
         f"--ref={ref_value}",
         f"--num={num_images}",
+        f"--seed={seed}",
         f"--batch={batch_size}",
     ]
 
-    # 中文：定义评估执行函数，mode 可选 gpu 或 cpu。
-    # English: Define metric execution helper where mode is either gpu or cpu.
     def _run_metric_once(mode: str) -> tuple[int, str, str]:
-        # 中文：复制当前环境变量，避免污染主进程环境。
-        # English: Copy environment variables to avoid mutating parent process env.
         metric_env = os.environ.copy()
-        # 中文：CPU 模式显式设置 EDM_FORCE_CPU=1，GPU 模式移除该变量。
-        # English: Force CPU by setting EDM_FORCE_CPU=1, and clear it in GPU mode.
         if mode == "cpu":
             metric_env["EDM_FORCE_CPU"] = "1"
         else:
             metric_env.pop("EDM_FORCE_CPU", None)
-        # 中文：运行一次 FID 评估命令。
-        # English: Run one FID metric command.
         return _run_command(metrics_command, cwd=edm_repo, env=metric_env)
 
-    # 中文：根据 eval_device 选择评估策略。
-    # English: Choose metric strategy according to eval_device.
     metric_mode_used = None
     if eval_device == "gpu":
         met_code, met_stdout, met_stderr = _run_metric_once("gpu")
@@ -331,8 +260,6 @@ def run_trial(
         met_code, met_stdout, met_stderr = _run_metric_once("cpu")
         metric_mode_used = "cpu"
     else:
-        # 中文：auto 模式下先尝试 GPU，失败后自动回退到 CPU。
-        # English: In auto mode, try GPU first and fallback to CPU on failure.
         first_code, first_stdout, first_stderr = _run_metric_once("gpu")
         if first_code == 0:
             met_code, met_stdout, met_stderr = first_code, first_stdout, first_stderr
@@ -341,31 +268,21 @@ def run_trial(
             second_code, second_stdout, second_stderr = _run_metric_once("cpu")
             met_code, met_stdout, met_stderr = second_code, second_stdout, second_stderr
             metric_mode_used = "cpu_fallback"
-            # 中文：如果回退后仍失败，保留两次错误信息帮助排查。
-            # English: If fallback also fails, keep both error snippets for diagnosis.
             if second_code != 0:
                 merged_err = (
                     f"gpu_err={first_stderr[:300]} | cpu_err={second_stderr[:300]}"
                 )
                 return "failed", None, f"Metric failed. nfe_estimate={nfe_estimate}. stderr={merged_err}"
 
-    # 中文：如果评估失败，返回失败并提示查看日志。
-    # English: Return failure with diagnostics when metric command fails.
     if met_code != 0:
         message = f"Metric failed. nfe_estimate={nfe_estimate}. stderr={met_stderr[:500]}"
         return "failed", None, message
 
-    # 中文：从评估输出中提取 FID。
-    # English: Extract FID value from evaluation stdout.
     fid_value = _extract_fid(met_stdout)
 
-    # 中文：如果没提取到 FID，就标记失败避免错误结论。
-    # English: Mark as failed if FID parsing fails to avoid incorrect conclusions.
     if fid_value is None:
         message = "Metric completed but FID was not parsed from output."
         return "failed", None, message
 
-    # 中文：返回成功结果并附简短说明。
-    # English: Return success with a concise note.
     message = f"ok: nfe_estimate={nfe_estimate}, fid={fid_value:.4f}, seed={seed}, eval_mode={metric_mode_used}"
     return "ok", fid_value, message
